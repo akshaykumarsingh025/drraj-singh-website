@@ -108,6 +108,7 @@
     .formula-block .frac { display: inline-block; text-align: center; vertical-align: middle; }
     .formula-block .frac-num, .formula-block .frac-den { display: block; padding: 0 8px; }
     .formula-block .frac-den { border-top: 2px solid var(--text); }
+    @media (max-width: 480px) { .formula-block { padding: 14px 10px; } .formula-block td { font-size: 0.8125rem; padding: 2px 2px; white-space: normal; } .formula-block .frac-num, .formula-block .frac-den { padding: 0 4px; } }
 
     .bmi-error { color: #dc2626; font-size: 0.875rem; margin-top: 8px; display: none; }
     .bmi-error.show { display: block; }

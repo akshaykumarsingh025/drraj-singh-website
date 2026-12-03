@@ -12,15 +12,17 @@ document.addEventListener('DOMContentLoaded', function() {
     hamburger.addEventListener('click', function() {
       this.classList.toggle('active');
       nav.classList.toggle('open');
-      document.body.style.overflow = nav.classList.contains('open') ? 'hidden' : '';
+      this.setAttribute('aria-expanded', nav.classList.contains('open') ? 'true' : 'false');
+      if (nav.classList.contains('open')) window.lockPageScroll(); else window.unlockPageScroll();
     });
 
     // Close nav on link click
     nav.querySelectorAll('a').forEach(function(link) {
       link.addEventListener('click', function() {
         hamburger.classList.remove('active');
+        hamburger.setAttribute('aria-expanded', 'false');
         nav.classList.remove('open');
-        document.body.style.overflow = '';
+        window.unlockPageScroll();
       });
     });
   }
@@ -113,37 +115,6 @@ document.addEventListener('DOMContentLoaded', function() {
       }
       updateCounter();
     });
-  }
-
-  // --- Lightbox ---
-  const lightbox = document.getElementById('lightbox');
-  const lightboxImg = document.getElementById('lightbox-img');
-
-  if (lightbox) {
-    document.querySelectorAll('[data-lightbox]').forEach(function(item) {
-      item.addEventListener('click', function() {
-        const img = this.querySelector('img');
-        if (img) {
-          lightboxImg.src = img.src;
-          lightbox.classList.add('open');
-          document.body.style.overflow = 'hidden';
-        }
-      });
-    });
-
-    lightbox.querySelector('.lightbox-close').addEventListener('click', closeLightbox);
-    lightbox.addEventListener('click', function(e) {
-      if (e.target === lightbox) closeLightbox();
-    });
-
-    document.addEventListener('keydown', function(e) {
-      if (e.key === 'Escape') closeLightbox();
-    });
-
-    function closeLightbox() {
-      lightbox.classList.remove('open');
-      document.body.style.overflow = '';
-    }
   }
 
   // --- BMI Calculator ---
@@ -264,3 +235,213 @@ document.addEventListener('DOMContentLoaded', function() {
     });
   });
 });
+
+// ============================================
+// Media UI: scroll lock, image lightbox, carousels
+// ============================================
+(function() {
+  // --- Scroll lock: keeps the page exactly where it was (no jump to top on iOS/Android) ---
+  var lockCount = 0, lockY = 0;
+  window.lockPageScroll = function() {
+    if (lockCount++ > 0) return;
+    lockY = window.pageYOffset || document.documentElement.scrollTop;
+    var b = document.body.style;
+    b.position = 'fixed'; b.top = (-lockY) + 'px'; b.left = '0'; b.right = '0'; b.width = '100%';
+  };
+  window.unlockPageScroll = function() {
+    if (lockCount === 0) return;
+    if (--lockCount > 0) return;
+    var b = document.body.style;
+    b.position = ''; b.top = ''; b.left = ''; b.right = ''; b.width = '';
+    var h = document.documentElement, prev = h.style.scrollBehavior;
+    h.style.scrollBehavior = 'auto';          // restore instantly, not with smooth scrolling from the top
+    window.scrollTo(0, lockY);
+    h.style.scrollBehavior = prev;
+  };
+
+  function ready(fn) {
+    if (document.readyState !== 'loading') fn(); else document.addEventListener('DOMContentLoaded', fn);
+  }
+
+  ready(function() {
+    // ---------- Lightbox with previous / next ----------
+    var ITEM_SEL = '[data-lightbox], .result-card, .cred-card, #weightloss-scroll > div';
+    var items = Array.prototype.slice.call(document.querySelectorAll(ITEM_SEL)).filter(function(el) {
+      return el.querySelector('img');
+    });
+    var lb = null, lbImg, lbCap, lbCount, group = [], idx = 0, lastFocus = null;
+
+    function captionFor(el) {
+      var h = el.querySelector('h4'), p = el.querySelector('p');
+      var lab = el.querySelector('.result-label, .cred-label');
+      if (h) return h.textContent + (p ? ' — ' + p.textContent : '');
+      if (lab) return lab.textContent;
+      return el.querySelector('img').alt || '';
+    }
+    function groupFor(el) {
+      var box = el.closest('#weightloss-scroll, .results-grid, .credentials-grid, .gallery-grid, section') || document.body;
+      return items.filter(function(i) { return box.contains(i); });
+    }
+    function build() {
+      lb = document.createElement('div');
+      lb.className = 'mlb';
+      lb.setAttribute('role', 'dialog');
+      lb.setAttribute('aria-modal', 'true');
+      lb.setAttribute('aria-label', 'Image viewer');
+      lb.innerHTML =
+        '<button type="button" class="mlb-close" aria-label="Close">&times;</button>' +
+        '<button type="button" class="mlb-nav mlb-prev" aria-label="Previous image"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>' +
+        '<figure class="mlb-fig"><img alt=""><figcaption><span class="mlb-cap"></span><span class="mlb-count"></span></figcaption></figure>' +
+        '<button type="button" class="mlb-nav mlb-next" aria-label="Next image"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>';
+      document.body.appendChild(lb);
+      lbImg = lb.querySelector('img'); lbCap = lb.querySelector('.mlb-cap'); lbCount = lb.querySelector('.mlb-count');
+      lb.querySelector('.mlb-close').addEventListener('click', close);
+      lb.querySelector('.mlb-prev').addEventListener('click', function(e) { e.stopPropagation(); go(-1); });
+      lb.querySelector('.mlb-next').addEventListener('click', function(e) { e.stopPropagation(); go(1); });
+      lb.addEventListener('click', function(e) { if (e.target === lb || e.target.classList.contains('mlb-fig')) close(); });
+      var sx = 0, sy = 0;
+      lb.addEventListener('touchstart', function(e) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+      lb.addEventListener('touchend', function(e) {
+        var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1);
+      }, { passive: true });
+      document.addEventListener('keydown', function(e) {
+        if (!lb.classList.contains('open')) return;
+        if (e.key === 'Escape') close();
+        else if (e.key === 'ArrowLeft') go(-1);
+        else if (e.key === 'ArrowRight') go(1);
+      });
+    }
+    function show() {
+      var el = group[idx], img = el.querySelector('img');
+      lbImg.src = img.currentSrc || img.src;
+      lbImg.alt = img.alt;
+      lbCap.textContent = captionFor(el);
+      lbCount.textContent = group.length > 1 ? (idx + 1) + ' / ' + group.length : '';
+      lb.classList.toggle('single', group.length < 2);
+    }
+    function go(d) { if (group.length < 2) return; idx = (idx + d + group.length) % group.length; show(); }
+    function open(el) {
+      if (!lb) build();
+      group = groupFor(el); idx = Math.max(0, group.indexOf(el));
+      lastFocus = document.activeElement;
+      show();
+      lb.classList.add('open');
+      window.lockPageScroll();
+      document.dispatchEvent(new CustomEvent('media:lightbox', { detail: true }));
+      lb.querySelector('.mlb-close').focus({ preventScroll: true });
+    }
+    function close() {
+      if (!lb || !lb.classList.contains('open')) return;
+      lb.classList.remove('open');
+      window.unlockPageScroll();
+      document.dispatchEvent(new CustomEvent('media:lightbox', { detail: false }));
+      if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
+    }
+    window.openMediaLightbox = open;
+    items.forEach(function(el) {
+      el.classList.add('mlb-item');
+      if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+      el.setAttribute('role', 'button');
+      el.addEventListener('click', function(e) { e.preventDefault(); open(el); });
+      el.addEventListener('keydown', function(e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(el); } });
+    });
+
+    // ---------- Carousels: auto-scroll + previous / next buttons ----------
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var lightboxOpen = false;
+    document.addEventListener('media:lightbox', function(e) { lightboxOpen = e.detail; });
+
+    function carousel(scroller, opts) {
+      var loop = !!opts.loop;                 // content is duplicated once: wrap at the half way point
+      var shell = document.createElement('div');
+      shell.className = 'car-shell';
+      var host = opts.host || scroller;
+      host.parentNode.insertBefore(shell, host);
+      shell.appendChild(host);
+      var prev = document.createElement('button'), next = document.createElement('button');
+      prev.type = next.type = 'button';
+      prev.className = 'car-btn car-prev'; next.className = 'car-btn car-next';
+      prev.setAttribute('aria-label', 'Scroll left'); next.setAttribute('aria-label', 'Scroll right');
+      prev.innerHTML = '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>';
+      next.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>';
+      shell.appendChild(prev); shell.appendChild(next);
+
+      var pos = scroller.scrollLeft, hover = false, touchUntil = 0, holdUntil = 0, visible = true;
+      var speed = opts.speed || 0.6;
+      function half() { return scroller.scrollWidth / 2; }
+      function max() { return scroller.scrollWidth - scroller.clientWidth; }
+      function step() { return Math.max(200, Math.round(scroller.clientWidth * 0.8)); }
+      function updateBtns() {
+        if (loop) return;
+        prev.disabled = scroller.scrollLeft <= 2;
+        next.disabled = scroller.scrollLeft >= max() - 2;
+      }
+      function nudge(dir) {
+        holdUntil = Date.now() + 6000;
+        if (loop) {
+          var h = half();
+          if (dir < 0 && scroller.scrollLeft < step()) { scroller.scrollLeft += h; }
+          if (dir > 0 && scroller.scrollLeft > h - step()) { scroller.scrollLeft -= h; }
+        }
+        scroller.scrollBy({ left: dir * step(), behavior: 'smooth' });
+      }
+      prev.addEventListener('click', function() { nudge(-1); });
+      next.addEventListener('click', function() { nudge(1); });
+      scroller.addEventListener('scroll', function() {
+        if (Math.abs(scroller.scrollLeft - pos) > 2) pos = scroller.scrollLeft;   // the user (or a button) moved it
+        updateBtns();
+      }, { passive: true });
+      shell.addEventListener('mouseenter', function() { hover = true; });
+      shell.addEventListener('mouseleave', function() { hover = false; });
+      scroller.addEventListener('touchstart', function() { touchUntil = Infinity; }, { passive: true });
+      scroller.addEventListener('touchend', function() { touchUntil = Date.now() + 3000; }, { passive: true });
+      scroller.addEventListener('focusin', function() { holdUntil = Date.now() + 6000; });
+      if ('IntersectionObserver' in window) {
+        new IntersectionObserver(function(en) { visible = en[0].isIntersecting; }).observe(scroller);
+      }
+      function tick() {
+        var now = Date.now();
+        if (!reduce && visible && !hover && !lightboxOpen && !document.hidden && now > touchUntil && now > holdUntil) {
+          pos += speed;
+          if (loop) { if (pos >= half()) pos -= half(); }
+          else if (pos >= max() - 1) pos = 0;
+          scroller.scrollLeft = pos;
+        }
+        requestAnimationFrame(tick);
+      }
+      updateBtns();
+      requestAnimationFrame(tick);
+    }
+
+    // radio videos: the designed thumbnail is the play button; native controls appear once playing
+    document.querySelectorAll('.onair-video video').forEach(function(v) {
+      var fig = v.closest('.onair-video');
+      var title = fig.querySelector('figcaption strong');
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'onair-play';
+      btn.setAttribute('aria-label', 'Play video' + (title ? ': ' + title.textContent : ''));
+      v.removeAttribute('controls');
+      v.parentNode.insertBefore(btn, v.nextSibling);
+      btn.addEventListener('click', function() {
+        v.controls = true;
+        btn.remove();
+        var pr = v.play();
+        if (pr && pr.catch) pr.catch(function() {});
+      });
+    });
+
+    // only one video with controls plays at a time
+    document.addEventListener('play', function(e) {
+      var v = e.target;
+      if (!v.controls || !v.closest) return;
+      document.querySelectorAll('video[controls]').forEach(function(o) { if (o !== v && !o.paused) o.pause(); });
+    }, true);
+
+    var wl = document.getElementById('weightloss-scroll');
+    if (wl) carousel(wl, { speed: 0.7 });
+    var vt = document.querySelector('.video-scroll-track');
+    if (vt) carousel(vt, { loop: true, speed: 0.5, host: vt.closest('.video-scroll-wrapper') });
+  });
+})();
