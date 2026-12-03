@@ -1,2 +1,4 @@
 assets/user/*.MOV
 assets/user/*.mov
+.DS_Store
+nul
